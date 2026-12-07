@@ -316,6 +316,9 @@ class MPIIterativeLinearSolver(IterativeLinearSolver):
 
     """
 
+    supports_distributed: bool = True
+    """Tells PorePy's NewtonSolver that this solver works on a partitioned grid."""
+
     def initialize_with_model(self, model: pp.PorePyModel) -> None:
         """Set up as the serial solver, without its permutation of the whole system.
 

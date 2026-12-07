@@ -20,6 +20,11 @@ license = { text = "GPL-3" }
 "Homepage" = "https://github.com/pmgbergen/porepy-iterative-solvers"
 
 [project.optional-dependencies]
+# Parallel simulations (pp_solvers.parallel).
+mpi = [
+  "mpi4py",
+  "pymetis",
+]
 development = [
   "mypy",
   "pytest",
