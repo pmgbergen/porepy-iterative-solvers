@@ -55,8 +55,10 @@ def initialize_petsc_ksp(
     """
     # We validated that all the solver keys are unique in SolverMixin.
 
-    # Construct a PETSc matrix from the scipy matrix.
-    # A distributed system (pp_solvers.mpi) brings its PETSc matrix along.
+    # Construct a PETSc matrix from the scipy matrix. A distributed system
+    # (pp_solvers.parallel) has no scipy matrix to convert: each rank has only its own
+    # rows, with global column indices, and has already assembled them into one parallel
+    # PETSc matrix.
     petsc_mat = getattr(block_linear_system, "petsc_mat", None)
     if petsc_mat is None:
         petsc_mat = csr_to_petsc(block_linear_system.mat)
