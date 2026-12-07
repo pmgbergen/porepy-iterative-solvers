@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-import numpy as np
 import porepy as pp
 from mpi4py import MPI
 
@@ -96,25 +95,3 @@ class DistributedModel:
         # This replaces the global mdg on rank 0.
         self.mdg = build_local_mdg(comm.scatter(parts, root=0))
         self.nd = self.mdg.dim_max()
-
-    def after_nonlinear_iteration(self, *args: Any, **kwargs: Any) -> None:
-        """Update the state; if this fails on one rank, fail on all ranks.
-
-        NewtonSolver catches these errors and retries with a smaller time step. A rank
-        that does not see the error would carry on alone and the run would hang.
-
-        Parameters:
-            *args: Passed to the model's ``after_nonlinear_iteration``.
-            **kwargs: Passed to the model's ``after_nonlinear_iteration``.
-
-        Raises:
-            ValueError: If the update failed on another rank.
-
-        """
-        error = None
-        try:
-            super().after_nonlinear_iteration(*args, **kwargs)  # type: ignore[misc]
-        except (ValueError, np.linalg.LinAlgError, SystemError) as e:
-            error = e
-        if self.mdg.comm.any(error is not None):
-            raise error or ValueError("The state update failed on another rank.")
