@@ -56,9 +56,12 @@ def initialize_petsc_ksp(
     # We validated that all the solver keys are unique in SolverMixin.
 
     # Construct a PETSc matrix from the scipy matrix.
-    petsc_mat = csr_to_petsc(block_linear_system.mat)
-    if delete_matrices:
-        del block_linear_system.mat  # Delete the scipy matrix to save memory.
+    # A distributed system (pp_solvers.mpi) brings its PETSc matrix along.
+    petsc_mat = getattr(block_linear_system, "petsc_mat", None)
+    if petsc_mat is None:
+        petsc_mat = csr_to_petsc(block_linear_system.mat)
+        if delete_matrices:
+            del block_linear_system.mat  # Delete the scipy matrix to save memory.
 
     # Clear the PETSc options from a previous solve.
     petsc_options = clear_petsc_options()

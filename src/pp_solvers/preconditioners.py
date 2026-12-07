@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Final, Literal, Optional, Sequence
 
 import porepy as pp
+from petsc4py import PETSc
 
 from pp_solvers.dof_manager import DofManager
 from pp_solvers.equation_variable_groups import (
@@ -365,7 +366,10 @@ class ILU(PetscKspPcConfiguration):
         super().__init__(groups=groups, key=key)
 
     def petsc_options(self, user_options: dict, dof_manager: DofManager) -> dict:
-        default_options = {"pc_type": "ilu"}
+        if PETSc.COMM_WORLD.size == 1:
+            default_options = {"pc_type": "ilu"}
+        else:  # PETSc has no parallel ILU: apply it to each rank's diagonal block.
+            default_options = {"pc_type": "bjacobi", "sub_pc_type": "ilu"}
         return append_prefix_to_options(
             prefix=self.key,
             options=default_options | user_options.get(self.key, {}),
