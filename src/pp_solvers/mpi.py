@@ -57,6 +57,13 @@ def dof_keys(
 ) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Describe every local degree of freedom of an equation or variable indexer.
 
+    The PorePy indexers are local: they number the DoFs of the local grids and know
+    nothing about ghosts. Global identity and ownership come from the grids.
+
+    Parameters:
+        indexer: Equation or variable indexer of the local linear system.
+        mdg: The local mixed-dimensional grid.
+
     Returns:
         Names of the equations/variables (same order on all ranks), and per DoF: name
         index, grid index, global cell index, component and owning rank.
@@ -65,6 +72,7 @@ def dof_keys(
     grids = mdg.subdomains() + mdg.interfaces()
     grid_index = {g: i for i, g in enumerate(grids)}
     local_names = {item.name for item in indexer.indices}
+    # Sorted union over the ranks, so that name indices mean the same everywhere.
     names = sorted(set().union(*MPI.COMM_WORLD.allgather(local_names)))
 
     size = indexer.size
@@ -92,11 +100,13 @@ class _DistributedIndexer(LinearSystemIndexer):
     """
 
     def __getitem__(self, key) -> "_DistributedIndexer":
+        """Slice as the parent class does, but keep the distributed class."""
         sliced = super().__getitem__(key)
         sliced.__class__ = _DistributedIndexer
         return sliced
 
     def _make_permutation_after_slicing(self, key):
+        """Indices of the submatrix, offset by what lower ranks hold (collective)."""
         dofs_row, dofs_col = super()._make_permutation_after_slicing(key)
         for dofs, groups in ((dofs_row, key[0]), (dofs_col, key[1])):
             n_local = sum(dofs[g].size for g in groups)
@@ -106,6 +116,7 @@ class _DistributedIndexer(LinearSystemIndexer):
         return dofs_row, dofs_col
 
     def _make_permutation_local(self, key):
+        """Indices of the submatrix numbered from zero on every rank."""
         return super()._make_permutation_after_slicing(key)
 
 
@@ -119,14 +130,19 @@ class DistributedLayout:
     """
 
     perm_rows: np.ndarray
+    """Per position: row of the local PorePy system (equation ordering)."""
     perm_cols: np.ndarray
+    """Per position: column of the local PorePy system (variable ordering)."""
     owned: np.ndarray
     """Per position: whether this rank owns it."""
     global_ids: np.ndarray
     """Per position (owned and ghost): row/column index in the global PETSc matrix."""
     num_owned: int
+    """Number of unknowns owned by this rank."""
     num_global: int
+    """Number of unknowns over all ranks."""
     indexer: _DistributedIndexer
+    """Where the equation and variable groups are in this rank's rows (fieldsplit)."""
 
     @classmethod
     def build(
@@ -135,6 +151,25 @@ class DistributedLayout:
         mdg: pp.MixedDimensionalGrid,
         dof_manager,
     ) -> "DistributedLayout":
+        """Number the unknowns globally (collective).
+
+        Each rank owns a contiguous range of global indices, given to its owned
+        unknowns in the order of the arranged local system. It is computed once: the
+        set of unknowns must not change afterwards.
+
+        Parameters:
+            linear_system: An assembled local linear system.
+            mdg: The local mixed-dimensional grid.
+            dof_manager: Grouping of the equations and variables.
+
+        Raises:
+            ValueError: If equations and variables do not match cell by cell, or if
+                the cell ownership is inconsistent.
+
+        Returns:
+            The layout.
+
+        """
         comm = MPI.COMM_WORLD
         eq_dofs, var_dofs = dof_manager.eq_dofs(), dof_manager.var_dofs()
         perm_rows = concatenate_dof_indices(eq_dofs)
@@ -195,7 +230,18 @@ class DistributedLayout:
         )
 
     def matrix(self, local: scipy.sparse.csr_matrix) -> PETSc.Mat:
-        """The distributed matrix, from the owned rows of every rank's local matrix."""
+        """The distributed matrix, from the owned rows of every rank's local matrix.
+
+        Ghost rows are dropped: their discretization stencils are cut off, and their
+        owners have the complete ones. No values are communicated.
+
+        Parameters:
+            local: The local matrix in PorePy ordering.
+
+        Returns:
+            The MPIAIJ matrix.
+
+        """
         rows = local[self.perm_rows[self.owned]][:, self.perm_cols].tocsr()
         mat = scipy.sparse.csr_matrix(
             (rows.data, self.global_ids[rows.indices], rows.indptr),
@@ -214,8 +260,15 @@ class DistributedLayout:
         )
 
     def to_local(self, owned_values: np.ndarray) -> np.ndarray:
-        """Fill in the ghost values from their owners. Returns the local solution in
-        PorePy ordering."""
+        """Fill in the ghost values from their owners (collective).
+
+        Parameters:
+            owned_values: The part of a global vector owned by this rank.
+
+        Returns:
+            The local vector, ghosts included, in PorePy variable ordering.
+
+        """
         x = PETSc.Vec().createWithArray(
             owned_values.copy(),
             size=(self.num_owned, self.num_global),
@@ -237,17 +290,22 @@ class _DistributedSystem:
     """What initialize_petsc_ksp needs of a BlockLinearSystem."""
 
     petsc_mat: PETSc.Mat
+    """The distributed matrix."""
     indexer: _DistributedIndexer
+    """Location of the groups, for fieldsplit."""
     rhs: np.ndarray
+    """Owned part of the right-hand side."""
 
 
 class _Copy(LinearSystemTransformation):
     """The KSP solution is a view into a PETSc vector that is destroyed: copy it."""
 
     def transform_matrix_rhs(self, block_linear_system, dof_manager):
+        """Nothing to do."""
         return block_linear_system
 
     def transform_solution(self, sol: np.ndarray) -> np.ndarray:
+        """Return a copy of the solution."""
         return sol.copy()
 
 
@@ -259,16 +317,36 @@ class MPIIterativeLinearSolver(IterativeLinearSolver):
     """
 
     def initialize_with_model(self, model: pp.PorePyModel) -> None:
+        """Set up as the serial solver, without its permutation of the whole system.
+
+        Parameters:
+            model: A model on a local mdg.
+
+        Raises:
+            NotImplementedError: If the configuration has other transformations.
+
+        """
         super().initialize_with_model(model)
         if any(
             not isinstance(t, PorePyArrangementTransformation)
             for t in self.transformations
         ):
             raise NotImplementedError("Transformations are not supported with MPI.")
+        # The arrangement into groups is done by the layout instead.
         self.transformations = [_Copy()]
         self.layout: DistributedLayout | None = None
 
     def solve_linear_system(self, linear_system: pp.solvers.LinearSystem):
+        """Solve the global system formed by all ranks' local systems (collective).
+
+        Parameters:
+            linear_system: The local linear system.
+
+        Returns:
+            The local solution, ghost entries included, and the solver status. The
+            solution is NaN if the solver could not be applied.
+
+        """
         assert linear_system.matrix is not None
         if self.dof_manager is None:
             self.dof_manager = self.construct_dof_manager(
@@ -280,6 +358,7 @@ class MPIIterativeLinearSolver(IterativeLinearSolver):
                 linear_system, self._model.mdg, self.dof_manager
             )
         layout = self.layout
+        # Only owned rows are used.
         rhs = linear_system.rhs[layout.perm_rows[layout.owned]]
         nans = np.full(linear_system.rhs.size, np.nan)
         # All ranks must take the same branch.
