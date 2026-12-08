@@ -1,3 +1,8 @@
+# Run pp_solvers' tests in the porepy/extended Docker image, against PorePy's
+# current develop. On a failed nightly run, the tested PorePy commit is written
+# to the job summary; the container passes it out through the mounted
+# workspace. Testing of specific PorePy commits is done in
+# porepy-integration-test.yml.
 name: Test in Docker
 
 on:
@@ -28,16 +33,56 @@ jobs:
       - name: Pull Docker image
         run: docker pull $DOCKER_IMAGE
 
+      # Iteration counts in the regression tests can depend on the CPU (e.g. through
+      # vectorized math kernels). Record the hardware and the exact image, so that
+      # failures can be correlated with them. The container runs on the same CPU.
+      - name: Log runner hardware and image
+        run: |
+          {
+            echo "### Test environment"
+            echo "- CPU: $(lscpu | sed -n 's/^Model name: *//p'), $(nproc) cores"
+            echo "- AVX-512: $(grep -q avx512f /proc/cpuinfo && echo yes || echo no)"
+            echo "- Image: $(docker image inspect --format '{{index .RepoDigests 0}}' $DOCKER_IMAGE)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # PorePy and pp_solvers are editable installs in the image, so pulling updates
+      # the code. Reinstalling with 'pip install -e .' picks up dependencies that were
+      # added after the image was built, without upgrading the existing ones. The
+      # commands are chained, so that a failure in any of them fails the job.
+      # Threading is disabled, since multithreaded BLAS and direct solvers are not
+      # guaranteed to give bitwise reproducible results. numpy.show_runtime() logs
+      # the BLAS library and the CPU kernels it uses.
       - name: Run tests inside container
         run: |
-          docker run --rm $DOCKER_IMAGE \
+          docker run --rm \
+            -v "${{ github.workspace }}:/workspace" \
+            -e OMP_NUM_THREADS=1 \
+            -e OPENBLAS_NUM_THREADS=1 \
+            -e MKL_NUM_THREADS=1 \
+            $DOCKER_IMAGE \
             bash -c "
               cd ~/porepy &&
               git pull &&
+              pip install -e . &&
+              (git rev-parse HEAD > /workspace/porepy_sha.txt || true) &&
+              # ^ read by the nightly failure step. Never fatal, so a failed
+              #   write cannot skip the cd into pp_solvers below.
               cd ~/pp_solvers &&
               git fetch origin $TEST_BRANCH &&
               git checkout $TEST_BRANCH &&
               git pull origin $TEST_BRANCH &&
-              pip install -e .  # If a new dependency is listed, and the image is not updated yet.
+              pip install -e . &&
+              pip freeze &&
+              python -c 'import numpy; numpy.show_runtime()' &&
               pytest -v
             "
+
+      - name: Log tested porepy commit if nightly run failed
+        if: failure() && github.event_name == 'schedule'
+        run: |
+          echo "### pp_solvers nightly test failed" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f porepy_sha.txt ]; then
+            echo "Tested against porepy \`$(cat porepy_sha.txt)\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Failed before the tested porepy SHA was recorded; see the step logs." >> "$GITHUB_STEP_SUMMARY"
+          fi
