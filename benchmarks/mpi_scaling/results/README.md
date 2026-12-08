@@ -101,3 +101,28 @@ No preconditioner setup was found inside the KSP solve (PETSc event log).
 | discretization | 1.00 | 1.07 | 1.25 | 1.13 |
 | Jacobian assembly | 1.00 | 1.08 | 1.35 | 1.14 |
 | flux update | 1.00 | 1.04 | 1.23 | 1.12 |
+
+## Cost of empty grids (many small fractures)
+
+Every rank holds every grid, also those without local cells. Measured with
+`../empty_grids.py`: `k**3` disjoint small fractures, 8 partitions, each timed alone,
+with all grids and with the empty ones removed (slowest partition).
+
+| fractures (grids) | cells | prepare + discretization, all grids | without empty | due to empty |
+|---|---|---|---|---|
+| 27 (55) | 38k | 0.77 s | 0.64 s | 17% |
+| 125 (251) | 72k | 3.8 s | 1.5 s | 61% |
+| 216 (433) | 103k | 13.3 s | 2.5 s | 81% |
+| 343 (687) | 150k | 30.0 s | 4.3 s | 86% |
+| 216 (433), finer | 291k | 23.3 s | 5.0 s | 78% |
+
+Flux update and assembly lose 34-69% to empty grids, but are below 0.6 s each.
+In real 8-rank runs with 216 fractures, preparation with discretization (without
+meshing and distribution) took 14 s (103k cells) and 36 s (291k cells).
+
+Most of the cost is in the mortar projections (`grid_operators._construct_projection`):
+for every interface it builds sparse matrices as large as *all* faces, so the cost is
+(number of interfaces) x (number of faces), also for empty interfaces. Skipping empty
+interfaces there (tried as a temporary patch, 216 fractures, partition 0; assembled
+system unchanged) reduces prepare + discretization from 11.6 s to 4.7 s, against 2.2 s
+without empty grids.

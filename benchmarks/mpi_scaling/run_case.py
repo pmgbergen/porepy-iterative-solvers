@@ -56,6 +56,20 @@ FRACTURES = [
 ]
 
 
+def lattice_fractures(k: int) -> list:
+    """``k**3`` small disjoint squares, one in each cell of a lattice, with the normal
+    direction cycling. Used to study the cost of many (mostly empty) local grids."""
+    h = 1.0 / k
+    fractures = []
+    for index in np.ndindex(k, k, k):
+        normal = sum(index) % 3
+        a, b = [i for i in range(3) if i != normal]
+        first = ((index[a] + 0.2) * h, (index[a] + 0.8) * h)
+        second = ((index[b] + 0.2) * h, (index[b] + 0.8) * h)
+        fractures.append((normal, (index[normal] + 0.5) * h, first, second))
+    return fractures
+
+
 # --------------------------------------------------------------------- timing
 total: dict[str, float] = defaultdict(float)
 nested: dict[str, float] = defaultdict(float)
@@ -113,8 +127,11 @@ class Flow(CubeDomainOrthogonalFractures, pp.SinglePhaseFlow):
     """Compressible single-phase flow with the fixed fracture network."""
 
     def set_fractures(self) -> None:
+        k = self.params.get("lattice")
         fractures = []
-        for normal, position, first, second in FRACTURES:
+        for normal, position, first, second in (
+            lattice_fractures(k) if k else FRACTURES
+        ):
             points = np.zeros((3, 4))
             a, b = [i for i in range(3) if i != normal]
             points[normal] = position
@@ -209,8 +226,9 @@ class CountingSolver(MPIIterativeLinearSolver):
 
 
 # ----------------------------------------------------------------------- main
-def model_params(cell_size: float, dt: float) -> dict:
+def model_params(cell_size: float, dt: float, lattice: int | None = None) -> dict:
     return {
+        "lattice": lattice,
         "grid_type": "simplex",
         "meshing_arguments": {"cell_size": cell_size},
         "material_constants": {"fluid": pp.FluidComponent(compressibility=0.2)},
@@ -243,6 +261,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cell-size", type=float, required=True)
     parser.add_argument("--dt", type=float, default=0.01)
+    # Replace the ten fractures by lattice**3 small ones.
+    parser.add_argument("--lattice", type=int, default=None)
     parser.add_argument("--out", default=None)
     parser.add_argument("--check", action="store_true")
     # Write the global solution to an npz file, to compare runs (see compare.py).
@@ -252,7 +272,7 @@ def main() -> None:
     warm_up()
     PETSc.Log.begin()
     instrument()
-    model = ParallelFlow(model_params(args.cell_size, args.dt))
+    model = ParallelFlow(model_params(args.cell_size, args.dt, args.lattice))
     model.prepare_simulation()
 
     es = model.equation_system
@@ -287,6 +307,7 @@ def main() -> None:
             "local": dict(local),
             "owned": owned,
             "ghost": ghost,
+            "empty": sum(g.num_cells == 0 for g in grids),
             # ru_maxrss is in kilobytes on Linux.
             "peak_gb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2,
         },
@@ -311,6 +332,8 @@ def main() -> None:
     result = {
         "ranks": comm.size,
         "cell_size": args.cell_size,
+        "num_grids": len(grids),
+        "num_empty_grids": [r["empty"] for r in per_rank],
         "global_cells": int(sum(mdg.global_num_cells)),
         "cells_3d": int(mdg.global_num_cells[0]),
         "unknowns": int(linear_solver.layout.num_global),
@@ -345,7 +368,7 @@ def main() -> None:
         np.savez(args.save_state, **arrays)
 
     if args.check:
-        serial = Flow(model_params(args.cell_size, args.dt))
+        serial = Flow(model_params(args.cell_size, args.dt, args.lattice))
         serial.prepare_simulation()
         run(
             serial,
