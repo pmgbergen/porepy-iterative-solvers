@@ -1570,156 +1570,90 @@ def thm_tpsa_factory():
 
 
 def compositional_solver_factory(model: pp.PorePyModel):
-    from porepy.numerics.ad.operators import MixedDimensionalVariable
-
-    @dataclass(frozen=True)
-    class NotInjectionWell(pp.solvers.DomainFilter):
-        """A filter that includes only ambient dimension domains."""
-
-        def filter(self, domain: pp.GridLike, model: pp.PorePyModel) -> bool:
-            injection_wells, no_injection_wells = model._filter_wells(
-                [domain], "injection"
-            )
-            return domain not in injection_wells
-
-    DefaultEquationVariableGroups.energy_balance_temperature_group.restricted(
-        defined_on=NotInjectionWell
+    from porepy.numerics.solvers import (
+        DefaultVariableTags,
+        DomainFilter,
+        EquationTag,
+        VariableTag,
     )
 
-    # @dataclass(frozen=True)
-    # class EnergyBalanceGroup(EquationVariableGroup):
-    #     def equation_group(self, model: pp.PorePyModel) -> EquationOnDomains:
-    #         name = EquationNames.ENERGY_BALANCE.value
-    #         injection_wells, no_injection_wells = model._filter_wells(
-    #             model.mdg.subdomains(), "injection"
-    #         )
-    #         return EquationOnDomains(name=name, domains=no_injection_wells)
+    @dataclass(frozen=True)
+    class NotWell(DomainFilter):
+        """A filter that excludes the wells of the given type."""
 
-    #     def variable_group(self, model: pp.PorePyModel) -> MixedDimensionalVariable:
-    #         injection_wells, no_injection_wells = model._filter_wells(
-    #             model.mdg.subdomains(), "injection"
-    #         )
-    #         return model.temperature(no_injection_wells)
+        well_type: Literal["injection", "production"]
+
+        def filter(self, domain: pp.GridLike, model: pp.PorePyModel) -> bool:
+            wells, _ = model._filter_wells([domain], self.well_type)
+            return domain not in wells
 
     @dataclass(frozen=True)
-    class InjectionTemperatureConstraintGroup(EquationVariableGroup):
-        def equation_group(self, model: pp.PorePyModel) -> EquationOnDomains:
-            name = "injection_temperature_constraint"
-            injection_wells, no_injection_wells = model._filter_wells(
-                model.mdg.subdomains(), "injection"
-            )
-            return EquationOnDomains(name=name, domains=injection_wells)
+    class OnWell(DomainFilter):
+        """A filter that includes only the wells of the given type."""
 
-        def variable_group(self, model: pp.PorePyModel) -> MixedDimensionalVariable:
-            injection_wells, no_injection_wells = model._filter_wells(
-                model.mdg.subdomains(), "injection"
-            )
-            return model.temperature(injection_wells)
+        well_type: Literal["injection", "production"]
 
-    @dataclass(frozen=True)
-    class MassBalanceReactiveTransportPressureGroup(EquationVariableGroup):
-        def equation_group(self, model: pp.PorePyModel) -> EquationOnDomains:
-            production_wells, no_production_wells = model._filter_wells(
-                model.mdg.subdomains(), "production"
-            )
-            return EquationOnDomains(
-                name="mass_balance_equation_reactive_transport",
-                domains=no_production_wells,
-            )
+        def filter(self, domain: pp.GridLike, model: pp.PorePyModel) -> bool:
+            wells, _ = model._filter_wells([domain], self.well_type)
+            return domain in wells
 
-        def variable_group(self, model: pp.PorePyModel) -> MixedDimensionalVariable:
-            production_wells, no_production_wells = model._filter_wells(
-                model.mdg.subdomains(), "production"
-            )
-            return model.pressure(no_production_wells)
+    def group(eq_name: str, var_name: str) -> EquationVariableGroup:
+        return EquationVariableGroup(
+            equation_tag=EquationTag(eq_name), variable_tag=VariableTag(var_name)
+        )
 
-    @dataclass(frozen=True)
-    class ProductionPressureConstraintGroup(EquationVariableGroup):
-        def equation_group(self, model: pp.PorePyModel) -> EquationOnDomains:
-            name = "production_pressure_constraint"
-            production_wells, no_production_wells = model._filter_wells(
-                model.mdg.subdomains(), "production"
-            )
-            return EquationOnDomains(name=name, domains=production_wells)
-
-        def variable_group(self, model: pp.PorePyModel) -> MixedDimensionalVariable:
-            production_wells, no_production_wells = model._filter_wells(
-                model.mdg.subdomains(), "production"
-            )
-            return model.pressure(production_wells)
-
-    @dataclass(frozen=True)
-    class EnthalpyConstraintGroup(EquationVariableGroup):
-        def equation_group(self, model: pp.PorePyModel) -> EquationOnDomains:
-            return EquationOnDomains(
-                name="local_fluid_enthalpy_constraint", domains=model.mdg.subdomains()
-            )
-
-        def variable_group(self, model: pp.PorePyModel) -> MixedDimensionalVariable:
-            return model.enthalpy(model.mdg.subdomains())
+    energy_balance_group = (
+        DefaultEquationVariableGroups.energy_balance_temperature_group.restricted(
+            defined_on=NotWell("injection")
+        )
+    )
+    injection_temperature_constraint_group = group(
+        "injection_temperature_constraint", DefaultVariableTags.temperature.name
+    ).restricted(defined_on=OnWell("injection"))
+    mass_balance_group = group(
+        "mass_balance_equation_reactive_transport", DefaultVariableTags.pressure.name
+    ).restricted(defined_on=NotWell("production"))
+    production_pressure_constraint_group = group(
+        "production_pressure_constraint", DefaultVariableTags.pressure.name
+    ).restricted(defined_on=OnWell("production"))
+    enthalpy_constraint_group = group(
+        "local_fluid_enthalpy_constraint", DefaultVariableTags.enthalpy.name
+    )
 
     interface_groups = [
-        InterfaceDarcyFluxGroup(),
-        InterfaceEnthalpyFluxGroup(),
-        InterfaceFourierFluxGroup(),
-        WellFluxGroup(),
-        WellEnthalpyFluxGroup(),
-        EnthalpyConstraintGroup(),
-        CustomEquationVariableGroup(
-            eq_name="partial_fraction_equation_Na+_aqueous", var_name="x_Na+_aqueous"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="partial_fraction_equation_Li+_aqueous", var_name="x_Li+_aqueous"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="partial_fraction_equation_Cl-_aqueous", var_name="x_Cl-_aqueous"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="partial_fraction_equation_X-_aqueous", var_name="x_X-_aqueous"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="partial_fraction_equation_Y-_aqueous", var_name="x_Y-_aqueous"
-        ),
+        DefaultEquationVariableGroups.interface_darcy_flux_group,
+        DefaultEquationVariableGroups.interface_enthalpy_flux_group,
+        DefaultEquationVariableGroups.interface_fourier_flux_group,
+        DefaultEquationVariableGroups.well_flux_group,
+        DefaultEquationVariableGroups.well_enthalpy_flux_group,
+        enthalpy_constraint_group,
+        group("partial_fraction_equation_Na+_aqueous", "x_Na+_aqueous"),
+        group("partial_fraction_equation_Li+_aqueous", "x_Li+_aqueous"),
+        group("partial_fraction_equation_Cl-_aqueous", "x_Cl-_aqueous"),
+        group("partial_fraction_equation_X-_aqueous", "x_X-_aqueous"),
+        group("partial_fraction_equation_Y-_aqueous", "x_Y-_aqueous"),
     ]
 
     mass_balance_groups: list[EquationVariableGroup] = [
-        MassBalanceReactiveTransportPressureGroup(),
-        ProductionPressureConstraintGroup(),
+        mass_balance_group,
+        production_pressure_constraint_group,
     ]
     energy_balance_groups = [
-        EnergyBalanceGroup(),
-        InjectionTemperatureConstraintGroup(),
+        energy_balance_group,
+        injection_temperature_constraint_group,
     ]
 
     transport_group = [
-        CustomEquationVariableGroup(
-            eq_name="component_mass_balance_equation_LiX", var_name="ms_LiX"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="component_mass_balance_equation_Na+", var_name="z_Na+"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="component_mass_balance_equation_Li+", var_name="z_Li+"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="component_mass_balance_equation_Cl-", var_name="z_Cl-"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="component_mass_balance_equation_X-", var_name="z_X-"
-        ),
+        group("component_mass_balance_equation_LiX", "ms_LiX"),
+        group("component_mass_balance_equation_Na+", "z_Na+"),
+        group("component_mass_balance_equation_Li+", "z_Li+"),
+        group("component_mass_balance_equation_Cl-", "z_Cl-"),
+        group("component_mass_balance_equation_X-", "z_X-"),
         # new variables and equations here
-        CustomEquationVariableGroup(
-            eq_name="actual_reaction_rate_LiX_dissolution", var_name="r_LiX_dissolution"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="component_mass_balance_equation_LiY", var_name="ms_LiY"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="component_mass_balance_equation_Y-", var_name="z_Y-"
-        ),
-        CustomEquationVariableGroup(
-            eq_name="actual_reaction_rate_LiY_dissolution", var_name="r_LiY_dissolution"
-        ),
+        group("actual_reaction_rate_LiX_dissolution", "r_LiX_dissolution"),
+        group("component_mass_balance_equation_LiY", "ms_LiY"),
+        group("component_mass_balance_equation_Y-", "z_Y-"),
+        group("actual_reaction_rate_LiY_dissolution", "r_LiY_dissolution"),
     ]
     # for component in model.fluid.components:
     #     if model.has_independent_fraction(component):
@@ -1731,7 +1665,7 @@ def compositional_solver_factory(model: pp.PorePyModel):
             approximate_inverter=DiagonalInverter(),
             complement_solver=CompositePreconditioner(
                 subsolvers=[
-                    FieldSplitAdditive(
+                    FieldSplit(
                         subsolvers=[
                             DiagonalPreconditioner(
                                 groups=energy_balance_groups + transport_group,
@@ -1740,6 +1674,7 @@ def compositional_solver_factory(model: pp.PorePyModel):
                             AMG(groups=mass_balance_groups, key="cpr_stage0_amg"),
                         ],
                         key="inner_fieldsplit",
+                        fieldsplit_type="additive",
                     ),
                     ILU(
                         groups=energy_balance_groups
