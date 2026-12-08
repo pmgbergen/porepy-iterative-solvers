@@ -472,4 +472,4 @@ def default_preconditioner_factory(
         return hm_factory
     if isinstance(model, pp.Thermoporomechanics):
         return thm_factory
-    raise ValueError(f"Unknown model:", type(model)f"Unknown model:", type(model))
+    raise ValueError(f"Unknown model:", type(model))
