@@ -245,6 +245,8 @@ def main() -> None:
     parser.add_argument("--dt", type=float, default=0.01)
     parser.add_argument("--out", default=None)
     parser.add_argument("--check", action="store_true")
+    # Write the global solution to an npz file, to compare runs (see compare.py).
+    parser.add_argument("--save-state", default=None)
     args, _ = parser.parse_known_args()
 
     warm_up()
@@ -291,7 +293,7 @@ def main() -> None:
         root=0,
     )
     state = None
-    if args.check:
+    if args.check or args.save_state:
         values = {}
         for var in es.variables:
             g = var.domain
@@ -299,6 +301,7 @@ def main() -> None:
             values[(var.name, grids.index(g))] = (
                 g.cell_l2g[mine],
                 es.get_variable_values([var], iterate_index=0)[mine],
+                g.cell_centers[:, mine],
             )
         state = comm.gather(values, root=0)
 
@@ -327,6 +330,20 @@ def main() -> None:
         with open(args.out, "w") as f:
             json.dump(result, f, indent=1, default=lambda o: o.item())
 
+    if args.save_state:
+        arrays = {}
+        for name, grid in state[0]:
+            size = mdg.global_num_cells[grid]
+            solution = np.full(size, np.nan)
+            centers = np.full((3, size), np.nan)
+            for part in state:
+                cells, data, cell_centers = part[(name, grid)]
+                solution[cells] = data
+                centers[:, cells] = cell_centers
+            arrays[f"x:{name}:{grid}"] = solution
+            arrays[f"c:{name}:{grid}"] = centers
+        np.savez(args.save_state, **arrays)
+
     if args.check:
         serial = Flow(model_params(args.cell_size, args.dt))
         serial.prepare_simulation()
@@ -350,7 +367,7 @@ def main() -> None:
             )
             parallel = np.full(reference.size, np.nan)
             for part in state:
-                cells, data = part[key]
+                cells, data, _ = part[key]
                 parallel[cells] = data
             if reference.size:
                 worst = max(worst, float(np.abs(parallel - reference).max()))

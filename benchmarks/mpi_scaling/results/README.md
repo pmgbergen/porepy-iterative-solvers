@@ -13,6 +13,9 @@ No preconditioner setup was found inside the KSP solve (PETSc event log).
 
 ## Findings
 
+- **Same results**: on the 401k-cell mesh, the solutions on 2, 4 and 8 ranks match the
+  1-rank one to round-off (relative difference below 1e-15 in pressure and 6e-15 in
+  interface flux; identical meshes). Checked with `--save-state` and `../compare.py`.
 - **Strong scaling** (401k cells): the Newton loop speeds up 6.3x on 8 ranks, the
   whole run 4.6x. Discretization reaches 6.5x, close to the 8 / 1.22 = 6.6 that 22%
   ghost cells allow. The KSP solve, which has no ghost rows, reaches 7.6x.
