@@ -15,6 +15,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Final, Literal, Optional, Sequence
 
+import pp_solvers
+
 import porepy as pp
 
 from pp_solvers.dof_manager import DofManager
@@ -31,7 +33,6 @@ from pp_solvers.transformations import (
 )
 
 logger = logging.getLogger(__name__)
-
 
 
 __all__ = [
@@ -1572,19 +1573,33 @@ def compositional_solver_factory(model: pp.PorePyModel):
     from porepy.numerics.ad.operators import MixedDimensionalVariable
 
     @dataclass(frozen=True)
-    class EnergyBalanceGroup(EquationVariableGroup):
-        def equation_group(self, model: pp.PorePyModel) -> EquationOnDomains:
-            name = EquationNames.ENERGY_BALANCE.value
-            injection_wells, no_injection_wells = model._filter_wells(
-                model.mdg.subdomains(), "injection"
-            )
-            return EquationOnDomains(name=name, domains=no_injection_wells)
+    class NotInjectionWell(pp.solvers.DomainFilter):
+        """A filter that includes only ambient dimension domains."""
 
-        def variable_group(self, model: pp.PorePyModel) -> MixedDimensionalVariable:
+        def filter(self, domain: pp.GridLike, model: pp.PorePyModel) -> bool:
             injection_wells, no_injection_wells = model._filter_wells(
-                model.mdg.subdomains(), "injection"
+                [domain], "injection"
             )
-            return model.temperature(no_injection_wells)
+            return domain not in injection_wells
+
+    DefaultEquationVariableGroups.energy_balance_temperature_group.restricted(
+        defined_on=NotInjectionWell
+    )
+
+    # @dataclass(frozen=True)
+    # class EnergyBalanceGroup(EquationVariableGroup):
+    #     def equation_group(self, model: pp.PorePyModel) -> EquationOnDomains:
+    #         name = EquationNames.ENERGY_BALANCE.value
+    #         injection_wells, no_injection_wells = model._filter_wells(
+    #             model.mdg.subdomains(), "injection"
+    #         )
+    #         return EquationOnDomains(name=name, domains=no_injection_wells)
+
+    #     def variable_group(self, model: pp.PorePyModel) -> MixedDimensionalVariable:
+    #         injection_wells, no_injection_wells = model._filter_wells(
+    #             model.mdg.subdomains(), "injection"
+    #         )
+    #         return model.temperature(no_injection_wells)
 
     @dataclass(frozen=True)
     class InjectionTemperatureConstraintGroup(EquationVariableGroup):
@@ -1665,7 +1680,6 @@ def compositional_solver_factory(model: pp.PorePyModel):
         CustomEquationVariableGroup(
             eq_name="partial_fraction_equation_Y-_aqueous", var_name="x_Y-_aqueous"
         ),
-
     ]
 
     mass_balance_groups: list[EquationVariableGroup] = [
@@ -1711,7 +1725,7 @@ def compositional_solver_factory(model: pp.PorePyModel):
     #     if model.has_independent_fraction(component):
     # transport_group.append(ComponentGroup(component_name=component.name))
 
-    return GMRES(
+    solver = GMRES(
         preconditioner=FieldSplitSchur(
             subsolver=ILU(groups=interface_groups, key="interface_prec"),
             approximate_inverter=DiagonalInverter(),
@@ -1738,4 +1752,4 @@ def compositional_solver_factory(model: pp.PorePyModel):
         )
     )
 
-
+    return LinearSolverConfiguration(solver=solver)

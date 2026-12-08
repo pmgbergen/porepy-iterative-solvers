@@ -165,7 +165,7 @@ class IterativeLinearSolver(pp.solvers.LinearSolverBase):
         if self.configuration_factory is None:
             self.configuration_factory = default_preconditioner_factory(model)
 
-        configuration = self.configuration_factory()
+        configuration = self.configuration_factory(model)
         validate_all_keys_are_unique(configuration.solver)
         self.petsc_ksp_pc_configuration = configuration.solver
         # The PorePyArrangementTransformation permutes the linear system from the PorePy
