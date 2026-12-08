@@ -475,8 +475,8 @@ class GMRES(PetscKspPcConfiguration):
             "ksp_rtol": 1e-12,
             "ksp_max_it": 300,
             "ksp_gmres_restart": 100,
-            "ksp_gmres_cgs_refinement_type": "refine_ifneeded",
-            "ksp_gmres_classicalgramschmidt": True,  # Not givens rotations??
+            "ksp_orthogonalization": "cgs",
+            "ksp_orthogonalization_cgs_refinement_type": 'refine_ifneeded'
         }
         pc_options = self.preconditioner.petsc_options(
             user_options=user_options,
