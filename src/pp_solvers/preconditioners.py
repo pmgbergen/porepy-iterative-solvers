@@ -911,30 +911,6 @@ class BlockDiagonalPreconditioner(PetscKspPcConfiguration):
         )
 
 
-class DiagonalPreconditioner(PetscKspPcConfiguration):
-    """PETSc jacobi preconditioner. See:
-    https://petsc.org/release/manualpages/PC/PCJACOBI/
-
-    """
-
-    def __init__(
-        self, groups: list[EquationVariableGroup], key: str = "diagonal"
-    ) -> None:
-        self.block_size: Optional[int] = block_size
-        super().__init__(groups=groups, key=key)
-
-    def petsc_options(self, user_options: dict, dof_manager: DofManager) -> dict:
-        bs = dof_manager.model.nd if self.block_size is None else self.block_size
-        default_options = {
-            "pc_type": "jacobi",
-            "mat_block_size": bs,
-        }
-        return append_prefix_to_options(
-            prefix=self.key,
-            options=default_options | user_options.get(self.key, {}),
-        )
-
-
 def nested_schur_complements(subsolvers: list[dict]) -> FieldSplitSchur:
     """A utility function that replaces a deeply nested syntax:
     ```
