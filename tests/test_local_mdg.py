@@ -90,3 +90,16 @@ def test_owned_rows_match_global(num_parts: int):
 
     for owners in num_owners:
         assert np.all(owners == 1)
+
+
+@pytest.mark.parametrize("num_parts", [1, 3])
+def test_local_grids_have_global_ids(num_parts: int):
+    """Ids are the positions among the global subdomains and the global interfaces."""
+    mdg = _model().mdg
+    partition = partition_mdg(mdg, num_parts)
+    for rank in range(num_parts):
+        local_mdg = build_local_mdg(slice_mdg(mdg, partition, rank))
+        for sd, global_sd in zip(local_mdg.subdomains(), mdg.subdomains()):
+            assert sd.id == mdg.subdomains().index(global_sd)
+        for intf, global_intf in zip(local_mdg.interfaces(), mdg.interfaces()):
+            assert intf.id == mdg.interfaces().index(global_intf)

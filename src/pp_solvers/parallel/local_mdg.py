@@ -65,11 +65,15 @@ def _renumber_rows(mat: sps.csc_matrix, rows: np.ndarray) -> sps.csc_matrix:
     )
 
 
-def _slice_subdomain(sd: pp.Grid, cells: np.ndarray, owner: np.ndarray) -> dict:
+def _slice_subdomain(
+    sd: pp.Grid, index: int, cells: np.ndarray, owner: np.ndarray
+) -> dict:
     """Data of a subdomain restricted to some cells.
 
     Parameters:
         sd: Global subdomain grid.
+        index: Position of the subdomain among the global subdomains. It becomes the
+            id of the local grid.
         cells: Sorted global indices of the local cells.
         owner: Owning rank of each of these cells.
 
@@ -99,6 +103,7 @@ def _slice_subdomain(sd: pp.Grid, cells: np.ndarray, owner: np.ndarray) -> dict:
     tags["partition_faces"] = num_local_neighbors < num_global_neighbors
 
     return {
+        "id": index,
         "dim": sd.dim,
         "name": sd.name,
         "history": list(sd.history),
@@ -123,6 +128,7 @@ def _slice_subdomain(sd: pp.Grid, cells: np.ndarray, owner: np.ndarray) -> dict:
 def _slice_interface(
     mdg: pp.MixedDimensionalGrid,
     intf: pp.MortarGrid,
+    index: int,
     cells: np.ndarray,
     owner: np.ndarray,
     subdomain_data: list[dict],
@@ -132,6 +138,8 @@ def _slice_interface(
     Parameters:
         mdg: Global mixed-dimensional grid.
         intf: Global interface.
+        index: Position of the interface among the global interfaces. It becomes the
+            id of the local grid.
         cells: Sorted global indices of the local mortar cells.
         owner: Owning rank of each of these cells.
         subdomain_data: Output of :func:`_slice_subdomain` for all subdomains.
@@ -157,6 +165,7 @@ def _slice_interface(
         raise ValueError("Local mortar cells and local fracture cells do not match.")
 
     return {
+        "id": index,
         "dim": intf.dim,
         "codim": intf.codim,
         "name": [s for s in intf.name if s != "mortar_grid"],
@@ -183,16 +192,19 @@ def slice_mdg(mdg: pp.MixedDimensionalGrid, part: MdPartition, rank: int) -> dic
     """
     local = local_md_cells(part, rank)
     data: dict = {"subdomains": [], "interfaces": []}
+    num_subdomains = len(mdg.subdomains())
     for i, g in enumerate(part.grids):
         md_range = slice(part.offsets[i], part.offsets[i + 1])
         cells = np.flatnonzero(local[md_range])
         owner = part.owner[md_range][cells]
         if isinstance(g, pp.MortarGrid):
             data["interfaces"].append(
-                _slice_interface(mdg, g, cells, owner, data["subdomains"])
+                _slice_interface(
+                    mdg, g, i - num_subdomains, cells, owner, data["subdomains"]
+                )
             )
         else:
-            sd_data = _slice_subdomain(g, cells, owner)
+            sd_data = _slice_subdomain(g, i, cells, owner)
             # The local coordinate system of a fracture is given by one normal vector,
             # that of its first cell. Computed locally, it would be the first *local*
             # cell, and a rank without cells of the fracture would have none.
@@ -221,7 +233,7 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
         tags = {key: value.copy() for key, value in p["tags"].items()}
         sd: pp.Grid
         if p["dim"] == 0:
-            sd = pp.PointGrid(p["cell_centers"], name=p["name"])
+            sd = pp.PointGrid(p["cell_centers"], name=p["name"], id=p["id"])
             sd.tags = tags
             sd._check_tags()
         else:
@@ -234,6 +246,7 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
                 p["name"],
                 history=p["history"],
                 external_tags=tags,
+                id=p["id"],
             )
         # Set directly: compute_geometry() would undo moved cell centers.
         for key in _GEOMETRY + ["frac_num", "well_num"]:
@@ -255,6 +268,7 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
             p["face_cells"],
             codim=p["codim"],
             name=p["name"],
+            id=p["id"],
         )
         intf.cell_l2g, intf.cell_owner = p["cell_l2g"], p["cell_owner"]
         mdg.add_interface(intf, (sd_primary, sd_secondary), p["face_cells"])
