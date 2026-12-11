@@ -32,7 +32,11 @@ This subpackage requires ``mpi4py`` and ``pymetis``.
 
 from pp_solvers.parallel.communicator import MPICommunicator
 from pp_solvers.parallel.linear_solver import MPIIterativeLinearSolver
-from pp_solvers.parallel.local_mdg import build_local_mdg, slice_mdg
+from pp_solvers.parallel.local_mdg import (
+    build_local_mdg,
+    global_grid_index,
+    slice_mdg,
+)
 from pp_solvers.parallel.model import DistributedModel
 from pp_solvers.parallel.partition import partition_mdg
 
@@ -43,4 +47,5 @@ __all__ = [
     "partition_mdg",
     "slice_mdg",
     "build_local_mdg",
+    "global_grid_index",
 ]

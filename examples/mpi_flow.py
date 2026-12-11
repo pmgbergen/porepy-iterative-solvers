@@ -28,7 +28,11 @@ from porepy.applications.md_grids.model_geometries import (
     SquareDomainOrthogonalFractures,
 )
 
-from pp_solvers.parallel import DistributedModel, MPIIterativeLinearSolver
+from pp_solvers.parallel import (
+    DistributedModel,
+    MPIIterativeLinearSolver,
+    global_grid_index,
+)
 
 
 class Flow(SquareDomainOrthogonalFractures, pp.SinglePhaseFlow):
@@ -146,22 +150,25 @@ def gather_state(model: Flow) -> dict | None:
 
     """
     comm, mdg = MPI.COMM_WORLD, model.mdg
-    grids = mdg.subdomains() + mdg.interfaces()
     local = {}
     for var in model.equation_system.variables:
         g = var.domain
         owned = g.cell_owner == comm.rank
         values = model.equation_system.get_variable_values([var], iterate_index=0)
-        local[(var.name, grids.index(g))] = (g.cell_l2g[owned], values[owned])
+        local[(var.name, global_grid_index(mdg, g))] = (
+            g.cell_l2g[owned],
+            values[owned],
+        )
     gathered = comm.gather(local, root=0)
     if gathered is None:
         return None
     state = {}
-    for key in local:
+    for key in set().union(*gathered):
         values = np.full(mdg.global_num_cells[key[1]], np.nan)
         for part in gathered:
-            cells, part_values = part[key]
-            values[cells] = part_values
+            if key in part:
+                cells, part_values = part[key]
+                values[cells] = part_values
         state[key] = values
     return state
 

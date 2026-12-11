@@ -19,6 +19,7 @@ pytest.importorskip("mpi4py")
 
 from pp_solvers.parallel import (  # noqa: E402
     build_local_mdg,
+    global_grid_index,
     partition_mdg,
     slice_mdg,
 )
@@ -68,10 +69,14 @@ def test_owned_rows_match_global(num_parts: int):
         local_mdg = build_local_mdg(slice_mdg(mdg, partition, rank))
         model = _model(local_mdg)
         grids = local_mdg.subdomains() + local_mdg.interfaces()
-        for i, g in enumerate(grids):
-            num_owners[i][g.cell_l2g[g.cell_owner == rank]] += 1
+        for g in grids:
+            assert g.num_cells > 0
+            num_owners[global_grid_index(local_mdg, g)][
+                g.cell_l2g[g.cell_owner == rank]
+            ] += 1
 
-        for sd, global_sd in zip(local_mdg.subdomains(), mdg.subdomains()):
+        for sd in local_mdg.subdomains():
+            global_sd = mdg.subdomains()[sd.id]
             if sd.dim == 0:
                 continue
             owned_faces = np.flatnonzero(
@@ -99,7 +104,12 @@ def test_local_grids_have_global_ids(num_parts: int):
     partition = partition_mdg(mdg, num_parts)
     for rank in range(num_parts):
         local_mdg = build_local_mdg(slice_mdg(mdg, partition, rank))
-        for sd, global_sd in zip(local_mdg.subdomains(), mdg.subdomains()):
-            assert sd.id == mdg.subdomains().index(global_sd)
-        for intf, global_intf in zip(local_mdg.interfaces(), mdg.interfaces()):
-            assert intf.id == mdg.interfaces().index(global_intf)
+        ids = [sd.id for sd in local_mdg.subdomains()]
+        assert ids == sorted(ids)
+        for sd in local_mdg.subdomains():
+            assert sd.dim == mdg.subdomains()[sd.id].dim
+        for intf in local_mdg.interfaces():
+            assert intf.dim == mdg.interfaces()[intf.id].dim
+            pair = mdg.interface_to_subdomain_pair(mdg.interfaces()[intf.id])
+            for sd in pair:
+                assert mdg.subdomains().index(sd) in ids

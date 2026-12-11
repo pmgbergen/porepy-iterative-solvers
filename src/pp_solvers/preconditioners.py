@@ -476,7 +476,7 @@ class GMRES(PetscKspPcConfiguration):
             "ksp_max_it": 300,
             "ksp_gmres_restart": 100,
             "ksp_orthogonalization": "cgs",
-            "ksp_orthogonalization_cgs_refinement_type": 'refine_ifneeded'
+            "ksp_orthogonalization_cgs_refinement_type": "refine_ifneeded",
         }
         pc_options = self.preconditioner.petsc_options(
             user_options=user_options,

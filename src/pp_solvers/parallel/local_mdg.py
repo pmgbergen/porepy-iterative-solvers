@@ -15,10 +15,15 @@ The grids of a local mdg carry the following additional attributes:
 - ``face_l2g``, ``node_l2g``: the same maps for faces and nodes (subdomains),
 - face tag ``partition_faces``: faces whose other neighbor is not on this rank.
 
-The mdg carries ``comm``, an MPI communicator, and ``global_num_cells``, the number of
-cells of every global grid, in the order ``mdg.subdomains() + mdg.interfaces()``.
-Every rank holds every grid of the global mdg, possibly with no cells, so these lists
-correspond on all ranks.
+The mdg carries ``comm``, an MPI communicator, ``global_num_cells``, the number of
+cells of every global grid, in the order ``mdg.subdomains() + mdg.interfaces()``, and
+``global_num_subdomains``.
+
+A rank holds only the grids that have cells on it, owned or ghost. The id of a local
+grid is its position among the global subdomains or among the global interfaces, so
+:func:`global_grid_index` gives its position in ``global_num_cells`` on all ranks. A
+local interface has both of its neighbors, because :func:`local_md_cells` takes whole
+coupling groups.
 
 Local cells, faces and nodes keep their global relative order. Mortar grids rely on
 this to tell the two sides of a fracture apart.
@@ -36,7 +41,7 @@ from porepy.grids.mortar_grid import MortarSides
 from pp_solvers.parallel.communicator import MPICommunicator
 from pp_solvers.parallel.partition import MdPartition, local_md_cells
 
-__all__ = ["slice_mdg", "build_local_mdg"]
+__all__ = ["slice_mdg", "build_local_mdg", "global_grid_index"]
 
 _GEOMETRY = [
     "cell_centers",
@@ -131,7 +136,7 @@ def _slice_interface(
     index: int,
     cells: np.ndarray,
     owner: np.ndarray,
-    subdomain_data: list[dict],
+    subdomain_data: dict[int, dict],
 ) -> dict:
     """Data of an interface restricted to some mortar cells.
 
@@ -142,7 +147,8 @@ def _slice_interface(
             id of the local grid.
         cells: Sorted global indices of the local mortar cells.
         owner: Owning rank of each of these cells.
-        subdomain_data: Output of :func:`_slice_subdomain` for all subdomains.
+        subdomain_data: Output of :func:`_slice_subdomain` for the local subdomains,
+            by their position among the global subdomains.
 
     Raises:
         ValueError: If the local mortar and subdomain cells do not fit together.
@@ -154,6 +160,8 @@ def _slice_interface(
     sd_primary, sd_secondary = mdg.interface_to_subdomain_pair(intf)
     subdomains = mdg.subdomains()
     primary, secondary = subdomains.index(sd_primary), subdomains.index(sd_secondary)
+    if primary not in subdomain_data or secondary not in subdomain_data:
+        raise ValueError("A local mortar grid needs both of its neighbor subdomains.")
     face_l2g = subdomain_data[primary]["face_l2g"]
     cell_l2g = subdomain_data[secondary]["cell_l2g"]
 
@@ -192,15 +200,18 @@ def slice_mdg(mdg: pp.MixedDimensionalGrid, part: MdPartition, rank: int) -> dic
     """
     local = local_md_cells(part, rank)
     data: dict = {"subdomains": [], "interfaces": []}
+    subdomain_data: dict[int, dict] = {}
     num_subdomains = len(mdg.subdomains())
     for i, g in enumerate(part.grids):
         md_range = slice(part.offsets[i], part.offsets[i + 1])
         cells = np.flatnonzero(local[md_range])
+        if cells.size == 0:
+            continue  # This rank does not hold the grid.
         owner = part.owner[md_range][cells]
         if isinstance(g, pp.MortarGrid):
             data["interfaces"].append(
                 _slice_interface(
-                    mdg, g, i - num_subdomains, cells, owner, data["subdomains"]
+                    mdg, g, i - num_subdomains, cells, owner, subdomain_data
                 )
             )
         else:
@@ -213,8 +224,29 @@ def slice_mdg(mdg: pp.MixedDimensionalGrid, part: MdPartition, rank: int) -> dic
                 None if projection is None else projection.normals[:, :1].copy()
             )
             data["subdomains"].append(sd_data)
+            subdomain_data[i] = sd_data
     data["global_num_cells"] = [g.num_cells for g in part.grids]
+    data["global_num_subdomains"] = num_subdomains
     return data
+
+
+def global_grid_index(
+    mdg: pp.MixedDimensionalGrid, grid: pp.Grid | pp.MortarGrid
+) -> int:
+    """Position of a local grid among the grids of the global mdg.
+
+    Parameters:
+        mdg: The local mixed-dimensional grid.
+        grid: One of its subdomains or interfaces.
+
+    Returns:
+        The index into ``mdg.global_num_cells``, that is, into the global
+        ``subdomains() + interfaces()``.
+
+    """
+    if isinstance(grid, pp.Grid):
+        return grid.id
+    return mdg.global_num_subdomains + grid.id
 
 
 def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
@@ -229,6 +261,7 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
 
     """
     subdomains: list[pp.Grid] = []
+    by_index: dict[int, pp.Grid] = {}
     for p in data["subdomains"]:
         tags = {key: value.copy() for key, value in p["tags"].items()}
         sd: pp.Grid
@@ -254,13 +287,14 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
         for key in ["cell_l2g", "face_l2g", "node_l2g", "cell_owner"]:
             setattr(sd, key, p[key])
         subdomains.append(sd)
+        by_index[p["id"]] = sd
 
     mdg = pp.MixedDimensionalGrid()
     mdg.add_subdomains(subdomains)
 
     for p in data["interfaces"]:
-        sd_primary = subdomains[p["primary"]]
-        sd_secondary = subdomains[p["secondary"]]
+        sd_primary = by_index[p["primary"]]
+        sd_secondary = by_index[p["secondary"]]
         sides = [MortarSides.LEFT_SIDE, MortarSides.RIGHT_SIDE][: p["num_sides"]]
         intf = pp.MortarGrid(
             p["dim"],
@@ -274,6 +308,7 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
         mdg.add_interface(intf, (sd_primary, sd_secondary), p["face_cells"])
 
     mdg.global_num_cells = list(data["global_num_cells"])
+    mdg.global_num_subdomains = data["global_num_subdomains"]
     mdg.comm = MPICommunicator()
 
     # The remaining steps that meshing and set_geometry() do for a global mdg.

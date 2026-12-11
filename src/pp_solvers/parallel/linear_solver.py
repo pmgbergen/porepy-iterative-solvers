@@ -5,14 +5,15 @@ a square local system over all of them. Only the rows of owned cells are correct
 form this rank's rows of the distributed PETSc matrix. The columns of ghost cells refer
 to unknowns owned by other ranks.
 
-Requirements on every subdomain and interface grid ``g`` of the local mdg (every rank
-holds every grid, possibly with no cells):
+Requirements on every subdomain and interface grid ``g`` of the local mdg (a rank holds
+only the grids with cells on it):
 
 - ``g.cell_l2g``: global index of each local cell within the global grid,
 - ``g.cell_owner``: owning rank of each local cell,
 
 and on the mdg ``mdg.global_num_cells``: the number of cells of each global grid, in
-the order ``mdg.subdomains() + mdg.interfaces()``.
+the order ``mdg.subdomains() + mdg.interfaces()``. The id of a grid is its position
+among the global subdomains or among the global interfaces.
 
 The solution returned to PorePy is the local one, ghost entries included, taken from
 their owners. PorePy therefore keeps ghost unknowns up to date without further changes.
@@ -30,6 +31,7 @@ import scipy.sparse
 from mpi4py import MPI
 from petsc4py import PETSc
 
+from pp_solvers.parallel.local_mdg import global_grid_index
 from pp_solvers.block_linear_system import (
     LinearSystemIndexer,
     concatenate_dof_indices,
@@ -69,8 +71,6 @@ def dof_keys(
         index, grid index, global cell index, component and owning rank.
 
     """
-    grids = mdg.subdomains() + mdg.interfaces()
-    grid_index = {g: i for i, g in enumerate(grids)}
     local_names = {item.name for item in indexer.indices}
     # Sorted union over the ranks, so that name indices mean the same everywhere.
     names = sorted(set().union(*MPI.COMM_WORLD.allgather(local_names)))
@@ -84,7 +84,7 @@ def dof_keys(
         k = dofs.size // g.num_cells  # Values per cell, stored cell by cell.
         local_cell = np.repeat(np.arange(g.num_cells), k)
         name[dofs] = names.index(item.name)
-        grid[dofs] = grid_index[g]
+        grid[dofs] = global_grid_index(mdg, g)
         cell[dofs] = g.cell_l2g[local_cell]
         owner[dofs] = g.cell_owner[local_cell]
         comp[dofs] = np.tile(np.arange(k), g.num_cells)
