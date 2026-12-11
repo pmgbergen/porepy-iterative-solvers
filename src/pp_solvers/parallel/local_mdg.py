@@ -218,7 +218,7 @@ def slice_mdg(mdg: pp.MixedDimensionalGrid, part: MdPartition, rank: int) -> dic
             sd_data = _slice_subdomain(g, i, cells, owner)
             # The local coordinate system of a fracture is given by one normal vector,
             # that of its first cell. Computed locally, it would be the first *local*
-            # cell, and a rank without cells of the fracture would have none.
+            # cell, which differs between the ranks.
             projection = mdg.subdomain_data(g).get("tangential_normal_projection")
             sd_data["fracture_normal"] = (
                 None if projection is None else projection.normals[:, :1].copy()

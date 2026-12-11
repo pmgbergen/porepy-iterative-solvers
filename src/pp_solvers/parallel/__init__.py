@@ -5,9 +5,9 @@ The design is overlapping domain decomposition:
 1. Rank 0 builds the global mixed-dimensional grid, partitions its cells, and sends
    each rank its part. The global grid is then discarded.
 2. Each rank holds a *local* mdg with the cells it owns and one layer of ghost cells
-   (cells sharing a grid node with an owned cell, as needed by MPFA/MPSA). All
-   preparation, discretization and assembly run on the local mdg without
-   communication.
+   (cells sharing a grid node with an owned cell, as needed by MPFA/MPSA). Grids
+   without a local cell are not part of the local mdg. All preparation,
+   discretization and assembly run on the local mdg without communication.
 3. In the assembled local system, only the rows of owned cells are correct. The
    parallel linear solver takes those rows to form the global matrix, and returns
    increments with the ghost values taken from their owners.
