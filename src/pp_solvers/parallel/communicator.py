@@ -41,6 +41,7 @@ class MPICommunicator(pp.Communicator):
         """
         if self.size == 1:
             return super().owned_cells(grid)
+        assert grid.cell_owner is not None, "The grid is not part of a local mdg."
         return grid.cell_owner == self.rank
 
     def _allreduce(self, value: float, op: Literal["sum", "max", "min"]) -> float:

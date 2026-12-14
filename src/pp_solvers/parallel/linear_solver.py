@@ -81,6 +81,7 @@ def dof_keys(
         g = item.domain
         if g.num_cells == 0:
             continue
+        assert g.cell_l2g is not None and g.cell_owner is not None
         k = dofs.size // g.num_cells  # Values per cell, stored cell by cell.
         local_cell = np.repeat(np.arange(g.num_cells), k)
         name[dofs] = names.index(item.name)

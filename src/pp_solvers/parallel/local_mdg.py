@@ -266,7 +266,13 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
         tags = {key: value.copy() for key, value in p["tags"].items()}
         sd: pp.Grid
         if p["dim"] == 0:
-            sd = pp.PointGrid(p["cell_centers"], name=p["name"], id=p["id"])
+            sd = pp.PointGrid(
+                p["cell_centers"],
+                name=p["name"],
+                id=p["id"],
+                cell_l2g=p["cell_l2g"],
+                cell_owner=p["cell_owner"],
+            )
             sd.tags = tags
             sd._check_tags()
         else:
@@ -280,11 +286,13 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
                 history=p["history"],
                 external_tags=tags,
                 id=p["id"],
+                cell_l2g=p["cell_l2g"],
+                cell_owner=p["cell_owner"],
+                face_l2g=p["face_l2g"],
+                node_l2g=p["node_l2g"],
             )
         # Set directly: compute_geometry() would undo moved cell centers.
         for key in _GEOMETRY + ["frac_num", "well_num"]:
-            setattr(sd, key, p[key])
-        for key in ["cell_l2g", "face_l2g", "node_l2g", "cell_owner"]:
             setattr(sd, key, p[key])
         subdomains.append(sd)
         by_index[p["id"]] = sd
@@ -303,8 +311,9 @@ def build_local_mdg(data: dict) -> pp.MixedDimensionalGrid:
             codim=p["codim"],
             name=p["name"],
             id=p["id"],
+            cell_l2g=p["cell_l2g"],
+            cell_owner=p["cell_owner"],
         )
-        intf.cell_l2g, intf.cell_owner = p["cell_l2g"], p["cell_owner"]
         mdg.add_interface(intf, (sd_primary, sd_secondary), p["face_cells"])
 
     mdg.global_num_cells = list(data["global_num_cells"])
